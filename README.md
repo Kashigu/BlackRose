@@ -2,6 +2,9 @@
 
 BlackRose is a programming language that I created to understand how compilers work
 
+> **🌹 Try BlackRose Online (No Installation Required):**  
+> Run `.blk` code, inspect Tokens & ASTs, and explore examples directly in your browser at **[kashigu.github.io/BlackRose](https://kashigu.github.io/BlackRose/)** before downloading the CLI.
+
 ## Stacks Used
 - TypeScript
 
