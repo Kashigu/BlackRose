@@ -2,16 +2,18 @@ import { ValueTypes, Value, ReturnSignal, BreakSignal, ContinueSignal, NULL_VALU
 import { ASTNode, ASTNodeType, ASTBlockNode } from "../frontEnd/ast";
 import { parse } from '../frontEnd/parser'; 
 import { tokenize } from '../frontEnd/lexer';
-import { analyze } from "../runTime/semantic";
+import { analyze, SemanticAnalyzer } from "../runTime/semantic";
 import { Environment } from "./environment";
-
-import fs from 'fs';
-import path from 'path';
+import { ModuleLoader, defaultNodeModuleLoader } from "./moduleLoader";
 
 export interface Context {
     env: Environment;
     importedModules: Set<string>;
     variables?: Record<string, Value>;
+    onWrite?: (text: string) => void;
+    moduleLoader?: ModuleLoader;
+    maxSteps?: number;
+    stepCount?: { count: number };
 }
 
 const BinaryOperators: Record<string, (left: Value, right: Value) => Value> = {
@@ -126,12 +128,30 @@ function getEnv(context: Context | { variables?: Record<string, Value>; imported
     return (context as any).__env;
 }
 
+function tickStep(context: Context): void {
+    if (context.maxSteps !== undefined) {
+        if (!context.stepCount) {
+            context.stepCount = { count: 0 };
+        }
+        context.stepCount.count++;
+        if (context.stepCount.count > context.maxSteps) {
+            throw new Error(`Execution limit exceeded (${context.maxSteps.toLocaleString()} steps). Possible infinite loop.`);
+        }
+    }
+}
+
 export function interpret(node: ASTNode, rawContext: any): Value {
     const env = getEnv(rawContext);
-    const context: Context = {
-        env,
-        importedModules: (rawContext && rawContext.importedModules) || new Set<string>()
-    };
+    const context: Context = (rawContext && rawContext.env === env)
+        ? rawContext
+        : {
+            env,
+            importedModules: (rawContext && rawContext.importedModules) || new Set<string>(),
+            onWrite: rawContext?.onWrite,
+            moduleLoader: rawContext?.moduleLoader,
+            maxSteps: rawContext?.maxSteps,
+            stepCount: rawContext?.stepCount,
+        };
 
     switch (node.type) {
         case ASTNodeType.PROGRAM: {
@@ -227,13 +247,18 @@ export function interpret(node: ASTNode, rawContext: any): Value {
                     }
                 }
             }
-            console.log(output);
+            if (context.onWrite) {
+                context.onWrite(output);
+            } else {
+                console.log(output);
+            }
             return { type: ValueTypes.WRITE, value: null };
         }
         
         case ASTNodeType.WHILE: {
             let conditionResult = interpret(node.condition, context);
             while (conditionResult.value === true) {
+                tickStep(context);
                 try {
                     interpret(node.body, context);
                 } catch (e) {
@@ -260,6 +285,7 @@ export function interpret(node: ASTNode, rawContext: any): Value {
             }
 
             while (interpret(node.condition, loopContext).value === true) {
+                tickStep(context);
                 try {
                     interpret(node.body, loopContext);
                 } catch (e) {
@@ -441,6 +467,7 @@ export function interpret(node: ASTNode, rawContext: any): Value {
         case ASTNodeType.DO: {
             let conditionResult: Value = { type: ValueTypes.BOOLEAN, value: true };
             do {
+                tickStep(context);
                 try {
                     interpret(node.body, context);
                 } catch (e) {
@@ -482,6 +509,7 @@ export function interpret(node: ASTNode, rawContext: any): Value {
         }
 
         case ASTNodeType.FUNCTIONCALL: {
+            tickStep(context);
             const func = env.lookup(node.name);
             if (!func || func.type !== ValueTypes.FUNCTION) {
                 throw new Error(`Function '${node.name}' is not defined.`);
@@ -523,21 +551,16 @@ export function interpret(node: ASTNode, rawContext: any): Value {
             }
             context.importedModules.add(importName);
 
-            const candidates = [
-                path.resolve(process.cwd(), importName),
-                path.resolve(process.cwd(), 'tests', importName),
-                path.resolve(__dirname, '../../tests', importName)
-            ];
-            const importPath = candidates.find(p => fs.existsSync(p));
-            if (!importPath) {
+            const loader = context.moduleLoader || defaultNodeModuleLoader;
+            const code = loader(importName);
+            if (code === null) {
                 throw new Error(`Import not found: ${importName}`);
             }
 
-            const code = fs.readFileSync(importPath, "utf-8");
             const tokens = tokenize(code);
             const ast = parse(tokens);
 
-            analyze(ast);
+            analyze(ast, new SemanticAnalyzer(loader));
             interpret(ast, context);
 
             return NULL_VALUE;

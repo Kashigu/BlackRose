@@ -1,8 +1,7 @@
-import fs from 'fs';
-import path from 'path';
 import { ASTNode, ASTNodeType, ASTBlockNode } from "../frontEnd/ast";
 import { tokenize } from '../frontEnd/lexer';
 import { parse } from '../frontEnd/parser';
+import { ModuleLoader, defaultNodeModuleLoader } from './moduleLoader';
 import { 
     ValidBinaryOperators, 
     ValidComparisonOperators, 
@@ -15,6 +14,8 @@ export class SemanticAnalyzer {
     private scopes: Set<string>[] = [new Set()];
     private pendingIfElse: ASTNode | null = null;
     private importedModules: Set<string> = new Set();
+
+    constructor(private moduleLoader: ModuleLoader = defaultNodeModuleLoader) {}
 
     public enterScope(): void {
         this.scopes.push(new Set());
@@ -332,19 +333,13 @@ export class SemanticAnalyzer {
                 }
                 break;
 
-            case ASTNodeType.IMPORT:
+            case ASTNodeType.IMPORT: {
                 const importName = node.value;
                 if (!this.importedModules.has(importName)) {
                     this.importedModules.add(importName);
-                    const candidates = [
-                        path.resolve(process.cwd(), importName),
-                        path.resolve(process.cwd(), 'tests', importName),
-                        path.resolve(__dirname, '../../tests', importName)
-                    ];
-                    const importPath = candidates.find(p => fs.existsSync(p));
-                    if (importPath) {
+                    const code = this.moduleLoader(importName);
+                    if (code !== null) {
                         try {
-                            const code = fs.readFileSync(importPath, 'utf-8');
                             const tokens = tokenize(code);
                             const ast = parse(tokens);
                             this.analyze(ast);
@@ -354,6 +349,7 @@ export class SemanticAnalyzer {
                     }
                 }
                 break;
+            }
 
             case ASTNodeType.RETURN:
                 if (node.value) {
