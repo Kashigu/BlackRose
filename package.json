@@ -3,7 +3,8 @@
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
+    "test": "ts-node tests/test_suite.ts",
+    "benchmark": "ts-node tests/benchmark_comparison.ts",
     "start": "ts-node src/main.ts"
   },
   "keywords": [],

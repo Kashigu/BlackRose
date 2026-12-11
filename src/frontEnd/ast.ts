@@ -31,7 +31,8 @@ export enum ASTNodeType {
         FUNCTIONCALL = 'FunctionCall',
         RETURN = 'Return',
         ARRAY = 'Array',
-        ARRAYCALL = 'ArrayCall' // this is to call a certain number of an array ex: array[0]
+        ARRAYCALL = 'ArrayCall', // this is to call a certain number of an array ex: array[0]
+        IMPORT = 'Import'
 }
   
 interface ASTValueNode<T extends ASTNodeType, K> {
@@ -139,6 +140,7 @@ export interface ASTBlockNode {
   
 export type ASTNode =
             ASTValueNode<ASTNodeType.STRING, string> |
+            ASTValueNode<ASTNodeType.IMPORT, string> |
             ASTValueNode<ASTNodeType.LITERAL, string> |
             ASTValueNode<ASTNodeType.NUMBER, string> |
             ASTValueNode<ASTNodeType.NULL, null> |

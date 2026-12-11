@@ -25,22 +25,21 @@ function lookAHeadString(str: string, currentPosition: number , input:string , m
     return true;
 }
 
-function lookAHead(input: string, currentPosition:number ,match: RegExp, matchNext?: RegExp ): string[] {
+function lookAHead(input: string, currentPosition: number, match: RegExp, matchNext?: RegExp): string[] {
     const bucket: string[] = [];
     const length = input.length;
 
     while (currentPosition + bucket.length < length) {
-        
         const nextIndex = currentPosition + bucket.length;
         const nextToken = input[nextIndex];
 
-        // If the next token does not match the regex, break
-        if (!nextToken || !match.test(nextToken)) {
+        if (!nextToken) {
             break;
         }
 
-        // If matchNext is provided, and the bucket is not empty, use matchNext
-        if (matchNext && bucket.length > 0 && !matchNext.test(nextToken)) {
+        // If bucket is not empty and matchNext is provided, test against matchNext; otherwise test against match
+        const regexToTest = (matchNext && bucket.length > 0) ? matchNext : match;
+        if (!regexToTest.test(nextToken)) {
             break;
         }
 
@@ -84,7 +83,6 @@ export function tokenize(input: string): Token[] {
     let currentColumn = 1;
     const numberRegex = /\d/;
     const regex = new RegExp('[0-9]');
-    const regex1 = new RegExp('[0-9.]'); 
     const literalRegex = /[a-zA-Z_]/;
     const literalRegexNext = /[a-zA-Z0-9_]/;
 
@@ -243,6 +241,8 @@ export function tokenize(input: string): Token[] {
         // Handle strings (either single or double quotes)
         if (input[currentPosition] === '"' || input[currentPosition] === "'") {
             const quoteType = input[currentPosition]; // Remember which quote type was used
+            const startLine = currentLine;
+            const startColumn = currentColumn;
             currentPosition++;
             currentColumn++;
         
@@ -251,6 +251,37 @@ export function tokenize(input: string): Token[] {
 
             // Consume all characters until we reach the closing quote
             while (currentPosition < input.length && input[currentPosition] !== quoteType) {
+                if (input[currentPosition] === '\\' && currentPosition + 1 < input.length) {
+                    const nextChar = input[currentPosition + 1];
+                    if (nextChar === 'n') {
+                        bucket.push('\n');
+                        currentPosition += 2;
+                        currentColumn += 2;
+                        continue;
+                    } else if (nextChar === 't') {
+                        bucket.push('\t');
+                        currentPosition += 2;
+                        currentColumn += 2;
+                        continue;
+                    } else if (nextChar === '\\') {
+                        bucket.push('\\');
+                        currentPosition += 2;
+                        currentColumn += 2;
+                        continue;
+                    } else if (nextChar === quoteType) {
+                        bucket.push(quoteType);
+                        currentPosition += 2;
+                        currentColumn += 2;
+                        continue;
+                    }
+                }
+                if (input[currentPosition] === '\n') {
+                    bucket.push('\n');
+                    currentPosition++;
+                    currentLine++;
+                    currentColumn = 1;
+                    continue;
+                }
                 bucket.push(input[currentPosition]);
                 currentPosition++;
                 currentColumn++;
@@ -267,27 +298,45 @@ export function tokenize(input: string): Token[] {
             output.push({
                 type: TOKEN_TYPES.STRING,
                 value: bucket.join(''),
-                line: currentLine,
-                column: currentColumn
+                line: startLine,
+                column: startColumn
             });
 
             continue;
         }
 
-        // Handle numbers // create a regex ouside of the loop to avoid unnecessary recompilation
-        
+        // Handle numbers
         if (numberRegex.test(input[currentPosition])) {
-            const numberBucket = lookAHead(input, currentPosition, regex, regex1); // Collect digits
+            let numStr = '';
+            let hasDot = false;
+            const startColumn = currentColumn;
+
+            while (currentPosition < input.length) {
+                const ch = input[currentPosition];
+                if (regex.test(ch)) {
+                    numStr += ch;
+                    currentPosition++;
+                    currentColumn++;
+                } else if (ch === '.') {
+                    if (hasDot || currentPosition + 1 >= input.length || !regex.test(input[currentPosition + 1])) {
+                        throw new Error(`Invalid number format at line ${currentLine} and column ${currentColumn} in lexer`);
+                    }
+                    hasDot = true;
+                    numStr += ch;
+                    currentPosition++;
+                    currentColumn++;
+                } else {
+                    break;
+                }
+            }
 
             output.push({
                 type: TOKEN_TYPES.NUMBER,
-                value: numberBucket.join(''),
+                value: numStr,
                 line: currentLine,
-                column: currentColumn
+                column: startColumn
             });
 
-            currentPosition += numberBucket.length;
-            currentColumn += numberBucket.length;
             continue;
         } 
 
@@ -331,8 +380,6 @@ export function tokenize(input: string): Token[] {
             continue;
         }
         
-
-        console.log(`Current Position: ${currentPosition}, Character: ${input[currentPosition]}`);
 
         throw new Error(`Unexpected token ${input[currentPosition]} at line ${currentLine} and column ${currentColumn} in lexer`);
     }

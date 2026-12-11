@@ -1,3 +1,13 @@
-create X = "Welcome to BlackRose"
+create Y = 5
 
-yap (X)
+stroke(create I = 0 ; I <= Y ; I++)
+{
+    write("Y is " Y)
+    yap ("I is " I)
+
+    bet ( I == 3)
+    {
+        yap("I am in")
+        bruh
+    }
+}

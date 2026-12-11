@@ -1,0 +1,14 @@
+cook Add (D,V)
+{
+  spit D + V
+}
+
+create P = Add(5,3)
+
+P = 100
+
+create X = 3
+
+create Y = 5
+
+Y = 2

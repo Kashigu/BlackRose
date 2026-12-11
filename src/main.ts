@@ -1,9 +1,9 @@
 import fs from 'fs';
-
 import { tokenize } from './frontEnd/lexer'; 
 import { parse } from './frontEnd/parser'; 
-import { analyze } from './runTime/semantic';
-import { interpret } from './runTime/interpreter';
+import { analyze, SemanticAnalyzer } from './runTime/semantic';
+import { interpret, Context } from './runTime/interpreter';
+import { Environment } from './runTime/environment';
 
 // Function to read the .blk file
 function readBLKFile(filePath: string): string | null {
@@ -22,8 +22,15 @@ export function runBLKFile(filePath: string): void {
         try {
             const tokens = tokenize(code);
             const ast = parse(tokens);
-            analyze(ast);
-            interpret(ast);
+            
+            const analyzer = new SemanticAnalyzer();
+            analyzer.analyze(ast);
+
+            const context: Context = {
+                env: new Environment(),
+                importedModules: new Set<string>()
+            };
+            interpret(ast, context);
         } catch (error) {
             if (error instanceof Error) {
                 console.error(error.message);

@@ -27,6 +27,7 @@ BlackRose is a programming language that I created to understand how compilers w
 | cook           | function      | ✅           |
 | spit           | return        | ✅           |
 | chat           | switch        | ✅           |
+| grab           | import        | ✅           |
 | null           | null          | ✅           |
 | W              | true          | ✅           |
 | L              | false         | ✅           |
@@ -34,9 +35,9 @@ BlackRose is a programming language that I created to understand how compilers w
 ### Supports
 
 It supports these type of variables like:
-- String
-- Number
-- Float
+- String (with escape sequences `\n`, `\t`, `\\`, `\"`, `\'`)
+- Number (integers, floats, and negative numbers)
+- Boolean (`W` / `L`)
 - Null
 - Array ( with mix types ( [1, "text", W] ) )
 
@@ -114,8 +115,21 @@ stroke (create I = 0; I <= Y; I++)
 
 ### How to Use
 
-After the installation process just run on your console
-`blackrose "path of the folder" filename.blk`
+After the installation process just run on your console:
+- `blackrose "path of the folder" filename.blk`
+- Or for a file in the current directory: `blackrose filename.blk`
+
+### Testing & Benchmarking
+
+Run the automated test suite:
+```bash
+npm test
+```
+
+Run the BlackRose vs. Native JavaScript (V8) performance benchmark:
+```bash
+npm run benchmark
+```
 
 ## 🤝 Contributing
 

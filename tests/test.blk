@@ -1,28 +1,9 @@
-create X = 1
+grab "utils.blk"
 
-yap (X)
+write (X)
 
-create A = 1
-create V = null
+write (P)
 
-V=2
-
-cook Write (A, B)
-{
-   write (A)
-}
-
-cook Add (D,B)
-{
-  spit D + V
-}
-
-yap (A)
-
-Write(2, 5)
-
-create P = Add(10,10)
-
-yap(P)
-
-yap (A)
+P = 1
+write (P)
+write (Y)

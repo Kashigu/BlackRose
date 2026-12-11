@@ -1,364 +1,401 @@
-import { ASTNode, ASTNodeType } from "../frontEnd/ast";
-import { ValidBinaryOperators, ValidComparisonOperators, ValidUnitaryOperators, ValidLogicalOperators, ValidUnaryOperators } from "../validOperators";
+import fs from 'fs';
+import path from 'path';
+import { ASTNode, ASTNodeType, ASTBlockNode } from "../frontEnd/ast";
+import { tokenize } from '../frontEnd/lexer';
+import { parse } from '../frontEnd/parser';
+import { 
+    ValidBinaryOperators, 
+    ValidComparisonOperators, 
+    ValidUnitaryOperators, 
+    ValidLogicalOperators, 
+    ValidUnaryOperators 
+} from "../validOperators";
 
+export class SemanticAnalyzer {
+    private scopes: Set<string>[] = [new Set()];
+    private pendingIfElse: ASTNode | null = null;
+    private importedModules: Set<string> = new Set();
 
-let pendingIfElse: ASTNode | null = null;
-const declaredVariables = new Set<string>(); // Tracks explicitly created variables 
+    public enterScope(): void {
+        this.scopes.push(new Set());
+    }
 
+    public exitScope(): void {
+        if (this.scopes.length > 1) {
+            this.scopes.pop();
+        }
+    }
 
-export function analyze(node: ASTNode): void {
-    switch (node.type) {      
-        case ASTNodeType.PROGRAM:
-            for (const child of node.children) {
-                analyze(child); // Analyze each child
+    public declare(name: string): void {
+        const currentScope = this.scopes[this.scopes.length - 1];
+        currentScope.add(name);
+    }
+
+    public isDeclared(name: string): boolean {
+        for (let i = this.scopes.length - 1; i >= 0; i--) {
+            if (this.scopes[i].has(name)) {
+                return true;
             }
-            break;
+        }
+        return false;
+    }
 
-        case ASTNodeType.ASSIGNMENT:
-            if (!node.name) {
-                throw new Error("Assignment must have a variable name.");
-            }
-            if (!declaredVariables.has(node.name)) {
-                throw new Error(`Variable ${node.name} is not declared.`);
-            }
-            analyze(node.value); // Validate the assigned value
-            break;
+    public getGlobalDeclaredVariables(): Set<string> {
+        return this.scopes[0];
+    }
 
-        case ASTNodeType.VARIABLEDECLARATION:
-            if (!node.name) {
-                throw new Error("Variable declaration must have a variable name.");
-            }
-            declaredVariables.add(node.name); // Add the declared variable
-            if (node.value) {
-                analyze(node.value); // Validate the assigned value
-            }
-            break;
-            
-        case ASTNodeType.BINARYOPERATOR:
-            analyze(node.left); // Validate left operand
-            if (node.left.type === ASTNodeType.STRING) {
-                throw new Error("Left operand cannot be a string.");
-            }
-            analyze(node.right); // Validate right operand
-            if (node.right.type === ASTNodeType.STRING) {
-                throw new Error("Right operand cannot be a string.");
-            }
-            if (!ValidBinaryOperators.includes(node.value)) {
-                throw new Error(`Unknown operator ${node.value}`);
-            }
-            break;
+    public analyze(node: ASTNode): void {
+        if (!node) return;
 
-        case ASTNodeType.NUMBER:
-            break;
-        
-        case ASTNodeType.STRING:
-            break;
-        
-        case ASTNodeType.LITERAL:
-            // No further validation required for literals
-            break;
-
-        case ASTNodeType.COMMENT:
-            // No validation required for comments
-            break;
-        
-        case ASTNodeType.NULL:
-            // No further validation required for null values
-            break;
-
-        case ASTNodeType.WRITE:
-            const child = node.children[0];
-            analyze(child); // Validate the child 
-            if (child.type !== ASTNodeType.STRING && child.type !== ASTNodeType.LITERAL && child.type !== ASTNodeType.ARRAYCALL) {
-                throw new Error("WRITE node must have a STRING child.");
+        switch (node.type) {      
+            case ASTNodeType.PROGRAM: {
+                const prevPending = this.pendingIfElse;
+                this.pendingIfElse = null;
+                try {
+                    if (node.children) {
+                        for (const child of node.children) {
+                            this.analyze(child);
+                            if (
+                                child.type !== ASTNodeType.IF &&
+                                child.type !== ASTNodeType.IFELSE &&
+                                child.type !== ASTNodeType.ELSE &&
+                                child.type !== ASTNodeType.COMMENT
+                            ) {
+                                this.pendingIfElse = null;
+                            }
+                        }
+                    }
+                } finally {
+                    this.pendingIfElse = prevPending;
+                }
+                break;
             }
-            break;
 
-        case ASTNodeType.FOR:
-            // Validate the loop variable
-            if (!node.initialization) {
-                throw new Error("FOR loop must have a variable.");
-            }
-            analyze(node.initialization);
+            case ASTNodeType.ASSIGNMENT:
+                if (!node.name) {
+                    throw new Error("Assignment must have a variable name.");
+                }
+                if (!this.isDeclared(node.name)) {
+                    throw new Error(`Variable ${node.name} is not declared.`);
+                }
+                this.analyze(node.value);
+                break;
 
-            // Validate the loop condition
-            if (!node.condition) {
-                throw new Error("FOR loop must have a condition.");
-            }
-            analyze(node.condition);
-
-            // Validate the loop increment
-            if (!node.increment) {
-                throw new Error("FOR loop must have an increment.");
-            }
-            analyze(node.increment);
-
-            // Validate the loop body
-            if (!node.body) {
-                throw new Error("FOR loop must have a body.");
-            }
-            analyze(node.body);
-            
-            break;
-
-        case ASTNodeType.COMPARISONOPERATOR:
-            
-            if (node.left.type === ASTNodeType.TRUE || node.left.type === ASTNodeType.LITERAL) {
-                analyze(node.left); // Validate left operand
+            case ASTNodeType.VARIABLEDECLARATION:
+                if (!node.name) {
+                    throw new Error("Variable declaration must have a variable name.");
+                }
+                this.declare(node.name);
+                if (node.value) {
+                    this.analyze(node.value);
+                }
+                break;
                 
-            }else if(node.left.type === ASTNodeType.FALSE){
-                throw new Error("The comparison operator cannot be a false value");
-            }else{
-                if (!ValidComparisonOperators.includes(node.value)) {
-                    throw new Error(`Unknown comparison operator ${node.value}`);
+            case ASTNodeType.BINARYOPERATOR:
+                this.analyze(node.left);
+                if (node.left.type === ASTNodeType.STRING && node.value !== "+") {
+                    throw new Error("Left operand cannot be a string for this operator.");
                 }
-                analyze(node.left); // Validate left operand
-                if (node.right !== null){
-                    analyze(node.right); // Validate right operand
+                this.analyze(node.right);
+                if (node.right.type === ASTNodeType.STRING && node.value !== "+") {
+                    throw new Error("Right operand cannot be a string for this operator.");
                 }
+                if (!ValidBinaryOperators.includes(node.value)) {
+                    throw new Error(`Unknown operator ${node.value}`);
+                }
+                break;
+
+            case ASTNodeType.NUMBER:
+            case ASTNodeType.STRING:
+            case ASTNodeType.LITERAL:
+            case ASTNodeType.COMMENT:
+            case ASTNodeType.NULL:
+            case ASTNodeType.TRUE:
+            case ASTNodeType.FALSE:
+            case ASTNodeType.BREAK:
+            case ASTNodeType.CONTINUE:
+                break;
+
+            case ASTNodeType.WRITE:
+                if (node.children) {
+                    for (const child of node.children) {
+                        this.analyze(child);
+                    }
+                }
+                break;
+
+            case ASTNodeType.FOR:
+                this.enterScope();
+                if (!node.initialization) {
+                    throw new Error("FOR loop must have a variable.");
+                }
+                this.analyze(node.initialization);
+
+                if (!node.condition) {
+                    throw new Error("FOR loop must have a condition.");
+                }
+                this.analyze(node.condition);
+
+                if (!node.increment) {
+                    throw new Error("FOR loop must have an increment.");
+                }
+                this.analyze(node.increment);
+
+                if (!node.body) {
+                    throw new Error("FOR loop must have a body.");
+                }
+                this.analyze(node.body);
+                this.exitScope();
+                break;
+
+            case ASTNodeType.COMPARISONOPERATOR:
+                if (node.left.type === ASTNodeType.TRUE || node.left.type === ASTNodeType.LITERAL) {
+                    this.analyze(node.left);
+                } else if (node.left.type === ASTNodeType.FALSE) {
+                    throw new Error("The comparison operator cannot be a false value");
+                } else {
+                    if (!ValidComparisonOperators.includes(node.value)) {
+                        throw new Error(`Unknown comparison operator ${node.value}`);
+                    }
+                    this.analyze(node.left);
+                    if (node.right !== null) {
+                        this.analyze(node.right);
+                    }
+                }
+                break;
+                    
+            case ASTNodeType.LOGICALOPERATOR:
+                if (!ValidLogicalOperators.includes(node.value)) {
+                    throw new Error(`Unknown logical operator ${node.value}`);
+                }
+                this.analyze(node.left);
+                this.analyze(node.right);
+                break;   
+
+            case ASTNodeType.UNITARYOPERATOR:
+                if (!ValidUnitaryOperators.includes(node.value)) {
+                    throw new Error(`Unknown unitary operator ${node.value}`);
+                }
+                this.analyze(node.left);
+                break;
+
+            case ASTNodeType.BLOCK: {
+                this.enterScope();
+                const prevPending = this.pendingIfElse;
+                this.pendingIfElse = null;
+                try {
+                    if (node.children) {
+                        for (const child of node.children) {
+                            this.analyze(child);
+                            if (
+                                child.type !== ASTNodeType.IF &&
+                                child.type !== ASTNodeType.IFELSE &&
+                                child.type !== ASTNodeType.ELSE &&
+                                child.type !== ASTNodeType.COMMENT
+                            ) {
+                                this.pendingIfElse = null;
+                            }
+                        }
+                    }
+                } finally {
+                    this.pendingIfElse = prevPending;
+                    this.exitScope();
+                }
+                break;
+            }
+
+            case ASTNodeType.IF:
+                if (!node.condition) {
+                    throw new Error("IF statement must have a condition.");
+                }
+                this.analyze(node.condition);
+
+                if (!node.body) {
+                    throw new Error("IF statement must have a body.");
+                }
+                this.analyze(node.body);
+                this.pendingIfElse = node;
+                break;
+
+            case ASTNodeType.ELSE:
+                if (!this.pendingIfElse) {
+                    throw new Error("ELSE must be preceded by an IF or IFELSE statement.");
+                }
+                if (!node.body) {
+                    throw new Error("ELSE statement must have a body.");
+                }
+                this.analyze(node.body);
+                this.pendingIfElse = null;
+                break;
+
+            case ASTNodeType.IFELSE:
+                if (!node.condition) {
+                    throw new Error("IF-ELSE statement must have a condition.");
+                }
+                this.analyze(node.condition);
+
+                if (!node.body) {
+                    throw new Error("IF-ELSE statement must have a body.");
+                }
+                this.analyze(node.body);
+                this.pendingIfElse = node;
+                break;
+
+            case ASTNodeType.WHILE:
+                if (!node.condition) {
+                    throw new Error("WHILE loop must have a condition.");
+                }
+                this.analyze(node.condition);
+
+                if (!node.body) {
+                    throw new Error("WHILE loop must have a body.");
+                }
+                this.analyze(node.body);
+                break;
+
+            case ASTNodeType.SWITCH:
+                if (!node.condition) {
+                    throw new Error("SWITCH statement must have a condition.");
+                }
+                this.analyze(node.condition);
+
+                if (node.cases) {
+                    for (const child of node.cases) {
+                        this.analyze(child);
+                    }
+                }
+                if (node.default) {
+                    this.analyze(node.default);
+                }
+                break;
+            
+            case ASTNodeType.CASE:
+                if (!node.condition) {
+                    throw new Error("CASE statement must have a condition.");
+                }
+                this.analyze(node.condition);
+
+                if (!node.body) {
+                    throw new Error("CASE statement must have a body.");
+                }
+                this.analyze(node.body);
+                break;
+
+            case ASTNodeType.DEFAULT:
+                if (!node.body) {
+                    throw new Error("DEFAULT statement must have a body.");
+                }
+                this.analyze(node.body);
+                break;
                 
-            }
-            break;
+            case ASTNodeType.DO:
+                if (!node.condition) {
+                    throw new Error("DO loop must have a condition.");
+                }
+                this.analyze(node.condition);
+
+                if (!node.body) {
+                    throw new Error("DO loop must have a body.");
+                }
+                this.analyze(node.body);
+                break;
+
+            case ASTNodeType.UNARYOPERATOR:
+                if (!ValidUnaryOperators.includes(node.operator)) {
+                    throw new Error(`Unknown unary operator ${node.operator}`);
+                }
+                this.analyze(node.operand);
+                break;
+
+            case ASTNodeType.FUNCTION:
+                if (node.name) {
+                    this.declare(node.name);
+                }
+                this.enterScope();
+                if (node.parameters) {
+                    for (const param of node.parameters) {
+                        this.declare(param);
+                    }
+                }
+                if (!node.body) {
+                    throw new Error("FUNCTION must have a body.");
+                }
+                this.analyze(node.body);
+                this.exitScope();
+                break;
+            
+            case ASTNodeType.FUNCTIONCALL:
+                if (node.arguments) {
+                    for (const arg of node.arguments) {
+                        this.analyze(arg);
+                    }
+                }
+                break;
+
+            case ASTNodeType.IMPORT:
+                const importName = node.value;
+                if (!this.importedModules.has(importName)) {
+                    this.importedModules.add(importName);
+                    const candidates = [
+                        path.resolve(process.cwd(), importName),
+                        path.resolve(process.cwd(), 'tests', importName),
+                        path.resolve(__dirname, '../../tests', importName)
+                    ];
+                    const importPath = candidates.find(p => fs.existsSync(p));
+                    if (importPath) {
+                        try {
+                            const code = fs.readFileSync(importPath, 'utf-8');
+                            const tokens = tokenize(code);
+                            const ast = parse(tokens);
+                            this.analyze(ast);
+                        } catch (err) {
+                            // If import fails during semantic phase, let interpreter surface it
+                        }
+                    }
+                }
+                break;
+
+            case ASTNodeType.RETURN:
+                if (node.value) {
+                    this.analyze(node.value);
+                }
+                break;    
                 
-        case ASTNodeType.LOGICALOPERATOR:
-            if (!ValidLogicalOperators.includes(node.value)) {
-                throw new Error(`Unknown logical operator ${node.value}`);
-            }
-            analyze(node.left); // Validate left operand
-            analyze(node.right); // Validate right operand
-            break;   
-
-        case ASTNodeType.UNITARYOPERATOR:
-            // Validate the unitary operator
-            if (!ValidUnitaryOperators.includes(node.value)) {
-                throw new Error(`Unknown unitary operator ${node.value}`);
-            }
-           
-            analyze(node.left); // Validate the operand
-
-            break;
-
-        case ASTNodeType.BLOCK:
-            // Validate each child of the block
-            if (node.children) {
-                for (const child of node.children) {
-                    analyze(child);
+            case ASTNodeType.ARRAY:
+                if (node.children) {
+                    for (const element of node.children) {
+                        this.analyze(element);
+                    }
                 }
-            }
-            break;
+                break;
 
-        case ASTNodeType.IF:
-            
-            // Check for 'if' condition
-            if (!node.condition) {
-                throw new Error("IF statement must have a condition.");
-            }
-            
-            analyze(node.condition);
-
-            // Validate the 'if' body
-            if (!node.body) {
-                throw new Error("IF statement must have a body.");
-            }
-           
-            analyze(node.body);
-
-            // Mark this 'if' as pending for a possible 'else'
-            pendingIfElse = node;
-            break;
-
-        case ASTNodeType.ELSE:
-
-            // Check if there was a preceding 'if' or 'ifelse'
-            if (!pendingIfElse) {
-                throw new Error("ELSE must be preceded by an IF or IFELSE statement.");
-            }
-
-            // Validate the 'else' body
-            if (!node.body) {
-                throw new Error("ELSE statement must have a body.");
-            }
-        
-            analyze(node.body);
-
-            // Reset the pendingIfElse to null after processing 'else'
-            pendingIfElse = null;
-            break;
-
-        case ASTNodeType.IFELSE:
-        
-            // Check for 'ifelse' condition
-            if (!node.condition) {
-                throw new Error("IF-ELSE statement must have a condition.");
-            }
-        
-            analyze(node.condition);
-
-            // Validate the 'ifelse' body
-            if (!node.body) {
-                throw new Error("IF-ELSE statement must have a body.");
-            }
-        
-            analyze(node.body);
-
-            // Mark this 'ifelse' as pending for a possible 'else'
-            pendingIfElse = node;
-            break;
-
-        case ASTNodeType.BREAK:
-            // No further validation required for break statements
-            break;
-
-        case ASTNodeType.CONTINUE:
-            // No further validation required for continue statements
-            break;
-
-        case ASTNodeType.TRUE:
-            break;
-
-        case ASTNodeType.FALSE:
-            break;
-
-        case ASTNodeType.WHILE:
-            // Validate the loop condition
-            if (!node.condition) {
-                throw new Error("WHILE loop must have a condition.");
-            }
-            analyze(node.condition);
-
-            // Validate the loop body
-            if (!node.body) {
-                throw new Error("WHILE loop must have a body.");
-            }
-            analyze(node.body);
-            break;
-
-        case ASTNodeType.SWITCH:
-            // Validate the switch condition
-            if (!node.condition) {
-                throw new Error("SWITCH statement must have a condition.");
-            }
-            analyze(node.condition);
-
-            // Validate each case
-            for (const child of node.cases) {
-                analyze(child);
-            }
-            break;
-        
-        case ASTNodeType.CASE:
-            // Validate the case condition
-            if (!node.condition) {
-                throw new Error("CASE statement must have a condition.");
-            }
-            analyze(node.condition);
-
-            // Validate the case body
-            if (!node.body) {
-                throw new Error("CASE statement must have a body.");
-            }
-            analyze(node.body);
-            break;
-
-        case ASTNodeType.DEFAULT:
-            // Validate the default body
-            if (!node.body) {
-                throw new Error("DEFAULT statement must have a body.");
-            }
-            analyze(node.body);
-            break;
-            
-        case ASTNodeType.DO:
-            // Validate the loop condition
-            if (!node.condition) {
-                throw new Error("DO loop must have a condition.");
-            }
-            analyze(node.condition);
-
-            // Validate the loop body
-            if (!node.body) {
-                throw new Error("DO loop must have a body.");
-            }
-            analyze(node.body);
-            break;
-
-        case ASTNodeType.UNARYOPERATOR:
-            // Validate the unary operator
-            if (!ValidUnaryOperators.includes(node.operator)) {
-                throw new Error(`Unknown unary operator ${node.operator}`);
-            }
-            analyze(node.operand); // Validate the operand
-            break;
-
-        case ASTNodeType.FUNCTION:
-            // Validate the function body
-            if (!node.body) {
-                throw new Error("FUNCTION must have a body.");
-            }
-            analyze(node.body);
-            break;
-        
-        case ASTNodeType.FUNCTIONCALL:
-            // Validate the function arguments
-            if (node.arguments) {
-                for (const arg of node.arguments) {
-                    analyze(arg);
+            case ASTNodeType.ARRAYCALL:
+                if (!node.name) {
+                    throw new Error("ArrayCall must have a name.");
                 }
-            }
-            break;
-        
-        case ASTNodeType.RETURN:
-            // Validate the return value
-            if (node.value) {
-                analyze(node.value);
-            }
-            break;    
-            
-        case ASTNodeType.ARRAY:
-            // Validate the array elements aka children
-            if (node.children) {
-                for (const element of node.children) {
-                    analyze(element);
+                if (!node.value) {
+                    throw new Error("ArrayCall must have a value.");
                 }
-            }
-            break;
-        case ASTNodeType.ARRAYCALL:
-            // Validate the array index
-            if (!node.name) {
-                throw new Error("ArrayCall must have a name.");
-            }
-            if (!node.value) {
-                throw new Error("ArrayCall must have a value.");
-            }
-            if (node.value.type !== ASTNodeType.NUMBER && node.value.type !== ASTNodeType.LITERAL) {
-                throw new Error("Array index must be a number.");
-            }
-        
-            analyze(node.value);
-            break;
-            
-        default:
-            throw new Error(`Unknown node type ${(node as ASTNode).type} in semantic analysis.`);
+                if (node.value.type !== ASTNodeType.NUMBER && node.value.type !== ASTNodeType.LITERAL) {
+                    throw new Error("Array index must be a number or literal.");
+                }
+                this.analyze(node.value);
+                break;
+                
+            default:
+                throw new Error(`Unknown node type ${(node as ASTNode).type} in semantic analysis.`);
+        }
     }
 }
 
-// function to send the declared variables to the interpreter
-export function DeclaredVariables(): Set<string> {
-    return declaredVariables;
+let defaultAnalyzer = new SemanticAnalyzer();
+
+export function analyze(node: ASTNode, analyzer?: SemanticAnalyzer): void {
+    const targetAnalyzer = analyzer || new SemanticAnalyzer();
+    targetAnalyzer.analyze(node);
+    defaultAnalyzer = targetAnalyzer;
 }
 
-/*
- * Copyright 2025 Kashigu
- *
- * Licensed under the Apache License, Version 2.0 (the "License");
- * you may not use this file except in compliance with the License.
- * You may obtain a copy of the License at
- *
- *     http://www.apache.org/licenses/LICENSE-2.0
- *
- * Unless required by applicable law or agreed to in writing, software
- * distributed under the License is distributed on an "AS IS" BASIS,
- * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
- * See the License for the specific language governing permissions and
- * limitations under the License.
- */
+export function DeclaredVariables(): Set<string> {
+    return defaultAnalyzer.getGlobalDeclaredVariables();
+}

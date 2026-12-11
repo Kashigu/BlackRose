@@ -12,31 +12,33 @@ export enum ValueTypes {
     FUNCTION = 'Function',
 }
 
-
-export interface ValueNode<T extends ValueTypes> {
-    type: T;
+export interface FunctionValueData {
+    parameters: string[];
+    body: any;
+    closureEnv?: any;
 }
 
-export interface ValueNodeValue<T extends ValueTypes, K> extends ValueNode<T> {
-    value: K;
+export type Value = 
+    | { type: ValueTypes.STRING; value: string }
+    | { type: ValueTypes.LITERAL; value: string }
+    | { type: ValueTypes.NUMBER; value: number }
+    | { type: ValueTypes.BOOLEAN; value: boolean }
+    | { type: ValueTypes.NULL; value: null }
+    | { type: ValueTypes.WRITE; value: null }
+    | { type: ValueTypes.CONTINUE; value: null }
+    | { type: ValueTypes.BREAK; value: null }
+    | { type: ValueTypes.ARRAY; value: any[] }
+    | { type: ValueTypes.ARRAYCALL; value: any }
+    | { type: ValueTypes.FUNCTION; value: FunctionValueData };
+
+export const NULL_VALUE: Value = { type: ValueTypes.NULL, value: null };
+
+/**
+ * Control flow signals for instant stack unwinding
+ */
+export class ReturnSignal {
+    constructor(public readonly value: Value) {}
 }
 
-interface FunctionValue {
-    type: ValueTypes.FUNCTION;
-    value: {
-        parameters: string[];
-        body: any;
-    };
-}
-
-export type Value = ValueNodeValue<ValueTypes.STRING, string> |
-                    ValueNodeValue<ValueTypes.LITERAL, string> |
-                    ValueNodeValue<ValueTypes.NUMBER, number> |
-                    ValueNodeValue<ValueTypes.BOOLEAN, boolean> |
-                    ValueNodeValue<ValueTypes.NULL, null> |
-                    ValueNodeValue<ValueTypes.WRITE, null> |
-                    ValueNodeValue<ValueTypes.CONTINUE, null> |
-                    ValueNodeValue<ValueTypes.BREAK, null>|
-                    ValueNodeValue<ValueTypes.ARRAY, any> |
-                    ValueNodeValue<ValueTypes.ARRAYCALL, any> |
-                    FunctionValue;
+export class BreakSignal {}
+export class ContinueSignal {}

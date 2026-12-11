@@ -8,12 +8,19 @@ function getOperatorPrecedence(operator: string): number {
             return 1;
         case '&&':
             return 2;
+        case '==':
+        case '!=':
+        case '<':
+        case '<=':
+        case '>':
+        case '>=':
+            return 3;
         case '+':
         case '-':
-            return 3;
+            return 4;
         case '*':
         case '/':
-            return 4;
+            return 5;
         default:
             return 0;
     }
@@ -21,13 +28,34 @@ function getOperatorPrecedence(operator: string): number {
 
 function parsePrimary(currentIndex: {currentIndex:number}, tokens:Token[]): ASTNode {
     const currentToken = tokens[currentIndex.currentIndex];
+    if (!currentToken) {
+        throw new Error("Unexpected end of input");
+    }
+
+    // Handle Unary minus / negative numbers
+    if (currentToken.type === TOKEN_TYPES.BINARYOPERATOR && currentToken.value === "-") {
+        currentIndex.currentIndex++; // Consume '-'
+        const next = parsePrimary(currentIndex, tokens);
+        if (next.type === ASTNodeType.NUMBER) {
+            return {
+                type: ASTNodeType.NUMBER,
+                value: `-${next.value}`
+            };
+        }
+        return {
+            type: ASTNodeType.BINARYOPERATOR,
+            left: { type: ASTNodeType.NUMBER, value: "0" },
+            right: next,
+            value: "-"
+        };
+    }
 
     // Handle Unary operators
     if (currentToken.type === TOKEN_TYPES.UNARYOPERATOR) {
 
         currentIndex.currentIndex++; // Consume the unary operator token
-        // Parse the expression that follows the unary operator
-        const expr = parseExpression(0, currentIndex, tokens); // ex: !true
+        // Parse the primary operand that follows the unary operator so !A && B parses as (!A) && B
+        const expr = parsePrimary(currentIndex, tokens); // ex: !true, !Y, !(A < B)
 
         return {
             type: ASTNodeType.UNARYOPERATOR,
@@ -167,7 +195,7 @@ function parseUnitaryExpression(currentIndex: { currentIndex: number }, tokens: 
     const operator = tokens[currentIndex.currentIndex];
 
     if (operator?.type !== TOKEN_TYPES.UNITARYOPERATOR) {
-        throw new Error(`Unexpected "${operator.value}" at line ${operator.line} and column ${operator.column}`);
+        throw new Error(`Unexpected "${operator?.value}" at line ${operator?.line} and column ${operator?.column}`);
     }
 
     currentIndex.currentIndex++; // Consume the unitary operator token
@@ -182,28 +210,16 @@ function parseUnitaryExpression(currentIndex: { currentIndex: number }, tokens: 
 function parseExpression(precedence: number, currentIndex: { currentIndex: number }, tokens: Token[]): ASTNode {
     let left = parsePrimary(currentIndex, tokens);
     if (!left) {
-        throw new Error(`Expected Expression at position ${currentIndex.currentIndex} at line ${tokens[currentIndex.currentIndex].line}`);
+        throw new Error(`Expected Expression at position ${currentIndex.currentIndex} at line ${tokens[currentIndex.currentIndex]?.line}`);
     }
 
     let operator = tokens[currentIndex.currentIndex];
 
-    //Comparison Operator first
-    if (operator?.type === TOKEN_TYPES.COMPARISONOPERATOR) {
-        currentIndex.currentIndex++; // Consume the comparison operator token
-        let right = parsePrimary(currentIndex, tokens);
-        left = {
-            type: ASTNodeType.COMPARISONOPERATOR,
-            left,
-            right,
-            value: operator.value,
-        };
-        operator = tokens[currentIndex.currentIndex];
-    }
-
-    // Handle binary and logical operators in the same loop
+    // Handle binary, comparison, and logical operators in the same precedence loop
     while (
         operator &&
         (operator.type === TOKEN_TYPES.BINARYOPERATOR ||
+         operator.type === TOKEN_TYPES.COMPARISONOPERATOR ||
          operator.type === TOKEN_TYPES.LOGICALOPERATOR) &&
         getOperatorPrecedence(operator.value) >= precedence
     ) {
@@ -212,8 +228,15 @@ function parseExpression(precedence: number, currentIndex: { currentIndex: numbe
         currentIndex.currentIndex++; // Consume the operator token
         let right = parseExpression(currentPrecedence + 1, currentIndex, tokens); // Ensure right-hand side is parsed correctly
 
+        const nodeType =
+            operator.type === TOKEN_TYPES.BINARYOPERATOR
+                ? ASTNodeType.BINARYOPERATOR
+                : operator.type === TOKEN_TYPES.COMPARISONOPERATOR
+                ? ASTNodeType.COMPARISONOPERATOR
+                : ASTNodeType.LOGICALOPERATOR;
+
         left = {
-            type: operator.type === TOKEN_TYPES.BINARYOPERATOR ? ASTNodeType.BINARYOPERATOR : ASTNodeType.LOGICALOPERATOR, // Handle all cases in one place
+            type: nodeType,
             left, 
             right, 
             value: operator.value, 
@@ -238,7 +261,7 @@ function parseWrite(currentIndex: { currentIndex: number }, tokens: Token[]): AS
     const children: ASTNode[] = [];
 
     if (tokens[currentIndex.currentIndex]?.type !== TOKEN_TYPES.OPEN_PAREN) {
-        throw new Error("Expected '(' after 'write' or 'yap' statement at line " + tokens[currentIndex.currentIndex].line + " and column " + tokens[currentIndex.currentIndex].column);
+        throw new Error("Expected '(' after 'write' or 'yap' statement at line " + tokens[currentIndex.currentIndex]?.line + " and column " + tokens[currentIndex.currentIndex]?.column);
     }
 
     //save the line so it can be used in the error message
@@ -247,10 +270,17 @@ function parseWrite(currentIndex: { currentIndex: number }, tokens: Token[]): AS
     currentIndex.currentIndex++; // Consume '('
 
     while (tokens[currentIndex.currentIndex] && 
-        (tokens[currentIndex.currentIndex].type === TOKEN_TYPES.STRING || tokens[currentIndex.currentIndex].type === TOKEN_TYPES.LITERAL)) 
+        (tokens[currentIndex.currentIndex].type === TOKEN_TYPES.STRING ||
+         tokens[currentIndex.currentIndex].type === TOKEN_TYPES.LITERAL ||
+         tokens[currentIndex.currentIndex].type === TOKEN_TYPES.LINEBREAK)) 
         {
 
         const token = tokens[currentIndex.currentIndex];
+
+        if (token.type === TOKEN_TYPES.LINEBREAK) {
+            currentIndex.currentIndex++;
+            continue;
+        }
         
 
         if (token.type === TOKEN_TYPES.STRING) {
@@ -458,7 +488,10 @@ function parseCaseBlock(currentIndex: { currentIndex: number }, tokens: Token[])
             block.children!.push(statement);
         }
     }
-    // As the block only can end with bruh as the while above says I dont need to check if the block ends with bruh
+    if (tokens[currentIndex.currentIndex]?.type !== TOKEN_TYPES.BREAK) {
+        const lastToken = tokens[currentIndex.currentIndex - 1];
+        throw new Error(`Expected 'bruh' at end of 'if' case block at line ${lastToken?.line} and column ${lastToken?.column}`);
+    }
     currentIndex.currentIndex++; // Consume 'bruh'
 
     return block;
@@ -468,13 +501,16 @@ function parseFor(currentIndex: { currentIndex: number }, tokens: Token[]): ASTN
     currentIndex.currentIndex++; // Advance past 'for'
 
     if (tokens[currentIndex.currentIndex]?.type !== TOKEN_TYPES.OPEN_PAREN) {
-        throw new Error(`Expected '(' after 'stroke' at line ${tokens[currentIndex.currentIndex].line} and column ${tokens[currentIndex.currentIndex].column}`);
+        throw new Error(`Expected '(' after 'stroke' at line ${tokens[currentIndex.currentIndex]?.line} and column ${tokens[currentIndex.currentIndex]?.column}`);
     }
     currentIndex.currentIndex++; // Consume '('
 
     // Parse initialization
     let initialization = null;
     const currentToken = tokens[currentIndex.currentIndex];
+    if (!currentToken) {
+        throw new Error("Unexpected end of input in 'stroke' initialization");
+    }
     
     // If the current token is a variable declaration, treat it as the initialization
     if (currentToken.type === TOKEN_TYPES.VARIABLEDECLARATION) {
@@ -485,7 +521,7 @@ function parseFor(currentIndex: { currentIndex: number }, tokens: Token[]): ASTN
 
     // Check for semicolon after initialization
     if (tokens[currentIndex.currentIndex]?.type !== TOKEN_TYPES.SEMICOLON) {
-        throw new Error("Expected ';' at line " + tokens[currentIndex.currentIndex].line + " and column " + tokens[currentIndex.currentIndex].column);
+        throw new Error("Expected ';' at line " + tokens[currentIndex.currentIndex]?.line + " and column " + tokens[currentIndex.currentIndex]?.column);
     }
     currentIndex.currentIndex++; // Consume ';'
 
@@ -493,13 +529,16 @@ function parseFor(currentIndex: { currentIndex: number }, tokens: Token[]): ASTN
     const condition = parseExpression(0,currentIndex, tokens);
 
     if (tokens[currentIndex.currentIndex]?.type !== TOKEN_TYPES.SEMICOLON) {
-        throw new Error("Expected ';' at line " + tokens[currentIndex.currentIndex].line + " and column " + tokens[currentIndex.currentIndex].column);
+        throw new Error("Expected ';' at line " + tokens[currentIndex.currentIndex]?.line + " and column " + tokens[currentIndex.currentIndex]?.column);
     }
     currentIndex.currentIndex++; // Consume ';' after condition
 
     // Now to parse the increment I need to know two steps ahead so I can know if it is a unitary operator or a assignment operator
+    const incrementTarget = tokens[currentIndex.currentIndex];
+    if (!incrementTarget || incrementTarget.type !== TOKEN_TYPES.LITERAL) {
+        throw new Error("Expected variable name in 'stroke' increment at line " + incrementTarget?.line + " and column " + incrementTarget?.column);
+    }
     currentIndex.currentIndex++; // Advance past the Literal (ex: I)
-    //console.log(tokens[currentIndex.currentIndex]); // this should be an operator
 
     let increment = null;
     if (tokens[currentIndex.currentIndex]?.type === TOKEN_TYPES.ASSIGNMENTOPERATOR) {
@@ -507,14 +546,13 @@ function parseFor(currentIndex: { currentIndex: number }, tokens: Token[]): ASTN
     }else if (tokens[currentIndex.currentIndex]?.type === TOKEN_TYPES.UNITARYOPERATOR) {
         increment = parseUnitaryExpression(currentIndex, tokens);
     }
-    //console.log(increment);
     if (increment === null) {
-        throw new Error("Unexpect value at line " + tokens[currentIndex.currentIndex].line + " and column " + tokens[currentIndex.currentIndex].column);
+        throw new Error("Unexpected value at line " + tokens[currentIndex.currentIndex]?.line + " and column " + tokens[currentIndex.currentIndex]?.column);
     }
 
     
     if (tokens[currentIndex.currentIndex]?.type !== TOKEN_TYPES.CLOSE_PAREN) {
-        throw new Error("Expected ')' at the end of 'stroke' statement at line " + tokens[currentIndex.currentIndex].line + " and column " + tokens[currentIndex.currentIndex].column);
+        throw new Error("Expected ')' at the end of 'stroke' statement at line " + tokens[currentIndex.currentIndex]?.line + " and column " + tokens[currentIndex.currentIndex]?.column);
     }
     currentIndex.currentIndex++; // Consume ')'
 
@@ -534,7 +572,7 @@ function parseIf(currentIndex: { currentIndex: number }, tokens: Token[]): ASTNo
     currentIndex.currentIndex++; // Advance past 'if'
 
     if (tokens[currentIndex.currentIndex]?.type !== TOKEN_TYPES.OPEN_PAREN) {
-        throw new Error("Expected '(' after 'bet' at line " + tokens[currentIndex.currentIndex].line + " and column " + tokens[currentIndex.currentIndex].column);
+        throw new Error("Expected '(' after 'bet' at line " + tokens[currentIndex.currentIndex]?.line + " and column " + tokens[currentIndex.currentIndex]?.column);
     }
 
     currentIndex.currentIndex++; // Consume '('
@@ -569,7 +607,7 @@ function parseIfElse(currentIndex: { currentIndex: number }, tokens: Token[]): A
     currentIndex.currentIndex++; // Advance past 'if-else'
 
     if (tokens[currentIndex.currentIndex]?.type !== TOKEN_TYPES.OPEN_PAREN) {
-        throw new Error("Expected '(' after 'betagain' at line " + tokens[currentIndex.currentIndex].line + " and column " + tokens[currentIndex.currentIndex].column);
+        throw new Error("Expected '(' after 'betagain' at line " + tokens[currentIndex.currentIndex]?.line + " and column " + tokens[currentIndex.currentIndex]?.column);
     }
 
     currentIndex.currentIndex++; // Consume '('
@@ -634,7 +672,7 @@ function parseWhile(currentIndex: { currentIndex: number }, tokens: Token[]): AS
     currentIndex.currentIndex++; // Advance past 'while'
 
     if (tokens[currentIndex.currentIndex]?.type !== TOKEN_TYPES.OPEN_PAREN) {
-        throw new Error("Expected '(' after 'edge' at line " + tokens[currentIndex.currentIndex].line + " and column " + tokens[currentIndex.currentIndex].column);
+        throw new Error("Expected '(' after 'edge' at line " + tokens[currentIndex.currentIndex]?.line + " and column " + tokens[currentIndex.currentIndex]?.column);
     }
 
     currentIndex.currentIndex++; // Consume '('
@@ -710,7 +748,7 @@ function parseDefault(currentIndex: { currentIndex: number }, tokens: Token[]): 
 
     // Ensure the body starts with ':'
     if (tokens[currentIndex.currentIndex]?.type !== TOKEN_TYPES.DOUBLE_DOT) {
-        throw new Error("Expected ':' after 'well' at line " + tokens[currentIndex.currentIndex].line + " and column " + tokens[currentIndex.currentIndex].column);
+        throw new Error("Expected ':' after 'well' at line " + tokens[currentIndex.currentIndex]?.line + " and column " + tokens[currentIndex.currentIndex]?.column);
     }
     currentIndex.currentIndex++; // Consume ':'
 
@@ -756,7 +794,7 @@ function parseSwitch(currentIndex: { currentIndex: number }, tokens: Token[]): A
     currentIndex.currentIndex++; // Advance past 'switch'
 
     if (tokens[currentIndex.currentIndex]?.type !== TOKEN_TYPES.OPEN_PAREN) {
-        throw new Error("Expected '(' after 'chat' at line " + tokens[currentIndex.currentIndex].line);
+        throw new Error("Expected '(' after 'chat' at line " + tokens[currentIndex.currentIndex]?.line);
     }
 
     currentIndex.currentIndex++; // Consume '('
@@ -765,14 +803,14 @@ function parseSwitch(currentIndex: { currentIndex: number }, tokens: Token[]): A
     const condition = parseExpression(0, currentIndex, tokens);
 
     if (tokens[currentIndex.currentIndex]?.type !== TOKEN_TYPES.CLOSE_PAREN) {
-        throw new Error("Expected ')' after Condition in 'chat' statement at line " + tokens[currentIndex.currentIndex].line);
+        throw new Error("Expected ')' after Condition in 'chat' statement at line " + tokens[currentIndex.currentIndex]?.line);
     }
 
     currentIndex.currentIndex++; // Consume ')'
 
     // Ensure the body starts with '{'
     if (tokens[currentIndex.currentIndex]?.type !== TOKEN_TYPES.OPEN_BRACE) {
-        throw new Error("Expected '{' after ')' in 'chat' statement at line " + tokens[currentIndex.currentIndex].line);
+        throw new Error("Expected '{' after ')' in 'chat' statement at line " + tokens[currentIndex.currentIndex]?.line);
     }
 
     currentIndex.currentIndex++; // Consume '{'
@@ -824,13 +862,13 @@ function parseDo(currentIndex: { currentIndex: number }, tokens: Token[]): ASTNo
 
 
     if (tokens[currentIndex.currentIndex]?.type !== TOKEN_TYPES.WHILE) {
-        throw new Error("Expected 'edge' after 'slay' block at line " + tokens[currentIndex.currentIndex].line);
+        throw new Error("Expected 'edge' after 'slay' block at line " + tokens[currentIndex.currentIndex]?.line);
     }
 
     currentIndex.currentIndex++; // Consume 'while'
 
     if (tokens[currentIndex.currentIndex]?.type !== TOKEN_TYPES.OPEN_PAREN) {
-        throw new Error("Expected '(' after 'edge' at line " + tokens[currentIndex.currentIndex].line);
+        throw new Error("Expected '(' after 'edge' at line " + tokens[currentIndex.currentIndex]?.line);
     }
 
     currentIndex.currentIndex++; // Consume '('
@@ -912,13 +950,21 @@ function parseFunctionCall(currentIndex: { currentIndex: number }, tokens: Token
     const args: ASTNode[] = [];
 
     // Parse function arguments (expressions like literals or numbers)
-    while (tokens[currentIndex.currentIndex]?.type !== TOKEN_TYPES.CLOSE_PAREN) {
-        const argument = parsePrimary(currentIndex, tokens); // Parse argument (number, literal, etc.)
+    while (
+        currentIndex.currentIndex < tokens.length &&
+        tokens[currentIndex.currentIndex]?.type !== TOKEN_TYPES.CLOSE_PAREN
+    ) {
+        const argument = parseExpression(0, currentIndex, tokens); // Parse argument expression
         args.push(argument);
 
-        // If next token is a comma, consume it and continue parsing arguments
+        // If next token is a comma, consume it and require another argument
         if (tokens[currentIndex.currentIndex]?.type === TOKEN_TYPES.COMMA) {
             currentIndex.currentIndex++; // Consume ','
+            if (tokens[currentIndex.currentIndex]?.type === TOKEN_TYPES.CLOSE_PAREN) {
+                throw new Error(`Unexpected ',' before ')' in call to '${functionName}' at line ${tokens[currentIndex.currentIndex]?.line}, column ${tokens[currentIndex.currentIndex]?.column}`);
+            }
+        } else {
+            break;
         }
     }
 
@@ -951,6 +997,20 @@ function parseArrayCall(currentIndex: { currentIndex: number }, tokens: Token[],
     };
 }
 
+function parseImport(currentIndex: { currentIndex: number }, tokens: Token[]): ASTNode {
+    currentIndex.currentIndex++; // Advance past 'import'
+    const importNameToken = tokens[currentIndex.currentIndex];
+    if (!importNameToken || importNameToken.type !== TOKEN_TYPES.STRING) {
+        throw new Error(`Expected String after 'import', but got ${importNameToken?.type} at line ${importNameToken?.line} and column ${importNameToken?.column}`);
+    }
+    currentIndex.currentIndex++; // Consume the import name
+
+    return {
+        type: ASTNodeType.IMPORT,
+        value: importNameToken.value,
+    };
+}
+
 function parseReturn(currentIndex: { currentIndex: number }, tokens: Token[]): ASTNode {
     currentIndex.currentIndex++; // Advance past 'return'
     
@@ -967,17 +1027,22 @@ function parseReturn(currentIndex: { currentIndex: number }, tokens: Token[]): A
 
 // Function to read the file
 function READ_FILE(currentIndex: { currentIndex: number }, tokens: Token[], parenStack: number[]): ASTNode | null {
+    if (currentIndex.currentIndex >= tokens.length) {
+        return null;
+    }
     const currentToken = tokens[currentIndex.currentIndex]; // Get the current token
+    if (!currentToken) return null;
 
     // Ignore linebreaks and semicolons (they are not needed in the AST)
     if (currentToken.type === TOKEN_TYPES.LINEBREAK || currentToken.type === TOKEN_TYPES.SEMICOLON) {
         parseIgnore(currentIndex, tokens);
+        return null;
     }
 
     // Handle open parenthesis and braces
     // Delegate to parseBraceAndParen to handle the contents of the parenthesis or braces by recursively calling READ_FILE
     if (currentToken.type === TOKEN_TYPES.OPEN_PAREN || currentToken.type === TOKEN_TYPES.OPEN_BRACE) {
-        parseBraceAndParen(currentIndex, tokens, parenStack);
+        return parseBraceAndParen(currentIndex, tokens, parenStack);
     }
 
     // Handle strings
@@ -1118,6 +1183,10 @@ function READ_FILE(currentIndex: { currentIndex: number }, tokens: Token[], pare
     // Unitary operators
     if (currentToken.type === TOKEN_TYPES.UNITARYOPERATOR) {
         return parseUnitaryExpression(currentIndex, tokens);
+    }
+
+    if (currentToken.type === TOKEN_TYPES.IMPORT){
+        return parseImport(currentIndex, tokens);
     }
 
     if (currentToken.type === TOKEN_TYPES.RETURN){
