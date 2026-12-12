@@ -1,0 +1,4 @@
+node_modules/
+_compiler/
+_site/
+web/blackrose.bundle.js
