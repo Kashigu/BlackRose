@@ -1,0 +1,21 @@
+name: Trigger Web Playground Deploy
+
+on:
+  push:
+    branches: ["master"]
+    paths:
+      - "src/**"
+      - "package.json"
+      - "package-lock.json"
+
+permissions:
+  actions: write
+
+jobs:
+  trigger:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Dispatch GitHub Pages workflow on web branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh workflow run pages.yml --repo "${{ github.repository }}" --ref web

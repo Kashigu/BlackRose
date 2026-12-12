@@ -4,12 +4,15 @@
   "main": "index.js",
   "scripts": {
     "test": "ts-node tests/test_suite.ts",
-    "test:web": "ts-node tests/web_suite.ts",
     "benchmark": "ts-node tests/benchmark_comparison.ts",
-    "build:web": "node scripts/build-web.js",
-    "web": "node scripts/build-web.js && node web/server.js",
     "start": "ts-node src/main.ts"
   },
+  "files": [
+    "bin/",
+    "src/",
+    "README.md",
+    "LICENSE"
+  ],
   "keywords": [],
   "author": "",
   "license": "ISC",
